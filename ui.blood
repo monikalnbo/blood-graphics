@@ -1,0 +1,524 @@
+/// blood_ui — Qt-style widgets with software rendering (Blood pre-alpha 0.0.21).
+///
+/// Qt-flavoured API (Widget / Label / Button / Panel, VBox/HBox layouts,
+/// clicked events) rendered into an in-memory RGB framebuffer and exported
+/// as binary PPM (P6). There is NO native window and NO event loop yet:
+/// input is fed in by calling `Window.mouse_down` / `mouse_up`, and output
+/// is the framebuffer from `Window.render`. A future native backend can
+/// present that framebuffer and translate OS input into the same calls.
+///
+/// Note: Blood ships an official `pkg/ui`; this is a small dependency-free
+/// teaching-grade package, not a replacement for it. It carries its own
+/// minimal framebuffer (same idea as the sibling `blood_render` package,
+/// trimmed to what widgets need) so it has zero dependencies.
+namespace blood_graphics.ui
+
+// ---------------------------------------------------------------- colors
+
+@derive(Copy)
+pub struct Color {
+    pub r: u8
+    pub g: u8
+    pub b: u8
+}
+
+pub fn Color.new(r: u8, g: u8, b: u8) -> Color { Color { r, g, b } }
+pub fn Color.black() -> Color { Color { r: 0, g: 0, b: 0 } }
+pub fn Color.white() -> Color { Color { r: 255, g: 255, b: 255 } }
+
+/// Qt-ish default palette (light theme).
+pub fn Color.window_bg() -> Color { Color { r: 240, g: 240, b: 240 } }
+pub fn Color.title_bar() -> Color { Color { r: 53, g: 132, b: 228 } }
+pub fn Color.button_bg() -> Color { Color { r: 225, g: 225, b: 225 } }
+pub fn Color.button_pressed() -> Color { Color { r: 180, g: 205, b: 245 } }
+pub fn Color.border() -> Color { Color { r: 120, g: 120, b: 120 } }
+pub fn Color.text() -> Color { Color { r: 30, g: 30, b: 30 } }
+
+// ----------------------------------------------------------- framebuffer
+
+/// An RGB framebuffer: pixels are row-major, 3 bytes per pixel.
+/// This is the "screen" a backend would present; here it goes to PPM.
+pub struct Framebuffer {
+    pub width: u64
+    pub height: u64
+    pub pixels: Vec<u8>
+}
+
+pub fn Framebuffer.new(width: u64, height: u64, background: Color) -> Framebuffer {
+    let pixels: Vec<u8> = []
+    let i: u64 = 0
+    while i < width * height {
+        pixels.push(background.r)
+        pixels.push(background.g)
+        pixels.push(background.b)
+        i += 1
+    }
+    Framebuffer { width, height, pixels }
+}
+
+pub fn Framebuffer.set_pixel(mut f: Framebuffer, x: i64, y: i64, color: Color) {
+    if x < 0 || y < 0 { return }
+    let ux = x.to_u64()
+    let uy = y.to_u64()
+    if ux >= f.width || uy >= f.height { return }
+    let idx = (uy * f.width + ux) * 3
+    f.pixels[idx] = color.r
+    f.pixels[idx + 1] = color.g
+    f.pixels[idx + 2] = color.b
+}
+
+pub fn Framebuffer.get_pixel(f: Framebuffer, x: u64, y: u64) -> Color {
+    if x >= f.width || y >= f.height { return Color.black() }
+    let idx = (y * f.width + x) * 3
+    Color { r: f.pixels[idx], g: f.pixels[idx + 1], b: f.pixels[idx + 2] }
+}
+
+pub fn Framebuffer.fill_rect(mut f: Framebuffer, x: i64, y: i64, w: i64, h: i64, color: Color) {
+    let j: i64 = 0
+    while j < h {
+        let i: i64 = 0
+        while i < w {
+            f.set_pixel(x + i, y + j, color)
+            i += 1
+        }
+        j += 1
+    }
+}
+
+pub fn Framebuffer.stroke_rect(mut f: Framebuffer, x: i64, y: i64, w: i64, h: i64, color: Color) {
+    if w <= 0 || h <= 0 { return }
+    f.fill_rect(x, y, w, 1, color)
+    f.fill_rect(x, y + h - 1, w, 1, color)
+    f.fill_rect(x, y, 1, h, color)
+    f.fill_rect(x + w - 1, y, 1, h, color)
+}
+
+/// Serialize as binary PPM (P6, maxval 255).
+pub fn Framebuffer.to_ppm(f: Framebuffer) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(f.pixels.len() + 32)
+    out.push_str("P6\n${f.width} ${f.height}\n255\n")
+    out.push_bytes(f.pixels)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+pub fn Framebuffer.save_ppm(f: Framebuffer, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, f.to_ppm())?
+}
+
+// ------------------------------------------------------- 5x7 dot-matrix font
+// Hand-drawn 5x7 glyphs, ASCII letters (lowercase folds to uppercase),
+// digits and a few punctuation marks. Anything else draws a hollow box.
+// This is a placeholder for real font rendering, not a text engine:
+// no shaping, no Unicode, no proportional widths.
+
+priv fn glyph(code: u8) -> str {
+    let c = code
+    if c >= 'a' && c <= 'z' { c = c - 32 }
+    if c == 'A' { return "01110100011000111111100011000110001" }
+    if c == 'B' { return "11110100011000111110100011000111110" }
+    if c == 'C' { return "01110100011000010000100001000101110" }
+    if c == 'D' { return "11100100101000110001100011001011100" }
+    if c == 'E' { return "11111100001000011110100001000011111" }
+    if c == 'F' { return "11111100001000011110100001000010000" }
+    if c == 'G' { return "01110100011000010111100011000101111" }
+    if c == 'H' { return "10001100011000111111100011000110001" }
+    if c == 'I' { return "01110001000010000100001000010001110" }
+    if c == 'J' { return "00111000100001000010000101001001100" }
+    if c == 'K' { return "10001100101010011000101001001010001" }
+    if c == 'L' { return "10000100001000010000100001000011111" }
+    if c == 'M' { return "10001110111010110101100011000110001" }
+    if c == 'N' { return "10001110011010110011100011000110001" }
+    if c == 'O' { return "01110100011000110001100011000101110" }
+    if c == 'P' { return "11110100011000111110100001000010000" }
+    if c == 'Q' { return "01110100011000110001101011001001101" }
+    if c == 'R' { return "11110100011000111110101001001010001" }
+    if c == 'S' { return "01111100001000001110000010000111110" }
+    if c == 'T' { return "11111001000010000100001000010000100" }
+    if c == 'U' { return "10001100011000110001100011000101110" }
+    if c == 'V' { return "10001100011000110001100010101000100" }
+    if c == 'W' { return "10001100011000110101101011010101010" }
+    if c == 'X' { return "10001010100010000100001000101010001" }
+    if c == 'Y' { return "10001010100010000100001000010000100" }
+    if c == 'Z' { return "11111000010001000100010001000011111" }
+    if c == '0' { return "01110100011001110101110011000101110" }
+    if c == '1' { return "00100011000010000100001000010001110" }
+    if c == '2' { return "01110100010000100110010001000011111" }
+    if c == '3' { return "11111000100010000010000011000101110" }
+    if c == '4' { return "00010001100101010010111110001000010" }
+    if c == '5' { return "11111100001111000001000011000101110" }
+    if c == '6' { return "00110010001000011110100011000101110" }
+    if c == '7' { return "11111000010001000100010000100001000" }
+    if c == '8' { return "01110100011000101110100011000101110" }
+    if c == '9' { return "01110100011000101111000010001001100" }
+    if c == ' ' { return "00000000000000000000000000000000000" }
+    if c == '.' { return "00000000000000000000000000110001100" }
+    if c == ',' { return "00000000000000000000011000010001000" }
+    if c == '!' { return "00100001000010000100001000000000100" }
+    if c == '?' { return "01110100010000100110001000000000100" }
+    if c == ':' { return "00000011000110000000011000110000000" }
+    if c == '-' { return "00000000000000001110000000000000000" }
+    if c == '+' { return "00000001000010001110001000010000000" }
+    if c == '/' { return "00001000100001000100010000100010000" }
+    if c == '(' { return "00010001000100001000010000010000010" }
+    if c == ')' { return "01000001000001000010000100010001000" }
+    if c == '\'' { return "00100001000100000000000000000000000" }
+    if c == '_' { return "00000000000000000000000000000011111" }
+    "11111100011000110001100011000111111"
+}
+
+/// Pixel width of `text` at integer `scale` (6 px advance per glyph).
+pub fn text_width(text: str, scale: i64) -> i64 {
+    if text.len() == 0 { return 0 }
+    text.len().to_i64() * 6 * scale - scale
+}
+
+/// Draw text with its top-left corner at (x, y). Glyph cell is 5x7 * scale.
+pub fn Framebuffer.draw_text(mut f: Framebuffer, x: i64, y: i64, text: str, color: Color, scale: i64) {
+    let s = if scale < 1 { 1 } else { scale }
+    let i: u64 = 0
+    while i < text.len() {
+        let g = glyph(text.byte(i))
+        let row: i64 = 0
+        while row < 7 {
+            let col: i64 = 0
+            while col < 5 {
+                if g.byte((row * 5 + col).to_u64()) == '1' {
+                    f.fill_rect(x + i.to_i64() * 6 * s + col * s, y + row * s, s, s, color)
+                }
+                col += 1
+            }
+            row += 1
+        }
+        i += 1
+    }
+}
+
+// ---------------------------------------------------------------- widgets
+
+@derive(Copy, Eq)
+pub enum WidgetKind {
+    Panel
+    Label
+    Button
+}
+
+/// One widget. Qt has a class hierarchy; Blood has no inheritance, so a
+/// single struct plus a `kind` tag stands in for QWidget/QLabel/QPushButton.
+/// Geometry is set by hand (`set_geometry`) or by a BoxLayout (`arrange`).
+pub struct Widget {
+    pub id: u64
+    pub kind: WidgetKind
+    pub text: str
+    pub x: i64
+    pub y: i64
+    pub w: i64
+    pub h: i64
+    pub pressed: bool
+    pub bg: Color
+    pub fg: Color
+}
+
+pub fn Widget.panel(id: u64) -> Widget {
+    Widget { id, kind: .Panel, text: "", x: 0, y: 0, w: 100, h: 40,
+             pressed: false, bg: Color.window_bg(), fg: Color.text() }
+}
+
+pub fn Widget.label(id: u64, text: str) -> Widget {
+    Widget { id, kind: .Label, text: text.clone(), x: 0, y: 0, w: 100, h: 20,
+             pressed: false, bg: Color.window_bg(), fg: Color.text() }
+}
+
+pub fn Widget.button(id: u64, text: str) -> Widget {
+    Widget { id, kind: .Button, text: text.clone(), x: 0, y: 0, w: 100, h: 32,
+             pressed: false, bg: Color.button_bg(), fg: Color.text() }
+}
+
+/// Like QWidget::setGeometry.
+pub fn Widget.set_geometry(mut w: Widget, x: i64, y: i64, width: i64, height: i64) {
+    w.x = x
+    w.y = y
+    w.w = width
+    w.h = height
+}
+
+/// True when point (px, py) is inside the widget rectangle.
+pub fn Widget.hit_test(w: Widget, px: i64, py: i64) -> bool {
+    px >= w.x && px < w.x + w.w && py >= w.y && py < w.y + w.h
+}
+
+pub fn Widget.is_button(w: Widget) -> bool { w.kind is .Button }
+
+/// Paint one widget into the framebuffer.
+pub fn Widget.paint(w: Widget, mut f: Framebuffer) {
+    if w.kind is .Panel {
+        f.fill_rect(w.x, w.y, w.w, w.h, w.bg)
+        f.stroke_rect(w.x, w.y, w.w, w.h, Color.border())
+        return
+    }
+    if w.kind is .Label {
+        let scale: i64 = 2
+        let ty = w.y + (w.h - 7 * scale) / 2
+        f.draw_text(w.x + 2, ty, w.text, w.fg, scale)
+        return
+    }
+    // Button: face (pressed colour while held), border, centred caption.
+    let face = if w.pressed { Color.button_pressed() } else { w.bg }
+    f.fill_rect(w.x, w.y, w.w, w.h, face)
+    f.stroke_rect(w.x, w.y, w.w, w.h, Color.border())
+    let scale: i64 = 2
+    let tx = w.x + (w.w - text_width(w.text, scale)) / 2
+    let ty = w.y + (w.h - 7 * scale) / 2
+    f.draw_text(tx, ty, w.text, w.fg, scale)
+}
+
+// ----------------------------------------------------------------- layouts
+
+/// QVBoxLayout / QHBoxLayout stand-in: children share the main axis
+/// equally (remainder goes to the last child), full size on the cross axis.
+pub struct BoxLayout {
+    pub vertical: bool
+    pub spacing: i64
+    pub margin: i64
+}
+
+pub fn BoxLayout.vbox(spacing: i64, margin: i64) -> BoxLayout {
+    BoxLayout { vertical: true, spacing, margin }
+}
+
+pub fn BoxLayout.hbox(spacing: i64, margin: i64) -> BoxLayout {
+    BoxLayout { vertical: false, spacing, margin }
+}
+
+/// Assign geometry to every widget in `widgets` inside rect (x, y, w, h).
+pub fn BoxLayout.arrange(l: BoxLayout, x: i64, y: i64, w: i64, h: i64, mut widgets: Vec<Widget>) {
+    let n = widgets.len().to_i64()
+    if n == 0 { return }
+    let inner_x = x + l.margin
+    let inner_y = y + l.margin
+    let inner_w = w - 2 * l.margin
+    let inner_h = h - 2 * l.margin
+    let gaps = l.spacing * (n - 1)
+    let i: u64 = 0
+    while i < widgets.len() {
+        let idx = i.to_i64()
+        if l.vertical {
+            let each = (inner_h - gaps) / n
+            let hh = if idx == n - 1 { inner_h - gaps - each * (n - 1) } else { each }
+            widgets[i].set_geometry(inner_x, inner_y + idx * (each + l.spacing), inner_w, hh)
+        } else {
+            let each = (inner_w - gaps) / n
+            let ww = if idx == n - 1 { inner_w - gaps - each * (n - 1) } else { each }
+            widgets[i].set_geometry(inner_x + idx * (each + l.spacing), inner_y, ww, inner_h)
+        }
+        i += 1
+    }
+}
+
+// ----------------------------------------------------- events (signal/slot)
+// Qt connects signals to slot callbacks. Blood closures are second-class
+// (they cannot be stored in a field), so there is no `connect` here.
+// Instead the window queues UiEvents and the application polls them with
+// `poll_event` and dispatches on `widget_id` — an event-queue simulation
+// of clicked(), not real signal/slot.
+
+@derive(Copy, Eq)
+pub enum EventKind {
+    Pressed
+    Released
+    Clicked
+}
+
+@derive(Copy)
+pub struct UiEvent {
+    pub kind: EventKind
+    pub widget_id: u64
+}
+
+// ------------------------------------------------------------------ window
+
+pub const TITLE_BAR_H: i64 = 28
+
+/// A top-level window: title bar plus a flat list of child widgets
+/// (later children paint and hit-test on top of earlier ones).
+pub struct Window {
+    pub title: str
+    pub width: u64
+    pub height: u64
+    pub widgets: Vec<Widget>
+    pub events: Vec<UiEvent>
+    pub next_event: u64
+    pub pressed_id: i64
+}
+
+pub fn Window.new(title: str, width: u64, height: u64) -> Window {
+    let widgets: Vec<Widget> = []
+    let events: Vec<UiEvent> = []
+    Window { title: title.clone(), width, height, widgets, events, next_event: 0, pressed_id: -1 }
+}
+
+/// Like adding a child widget to the window (parent takes ownership).
+pub fn Window.add(mut win: Window, move widget: Widget) {
+    win.widgets.push(move widget)
+}
+
+/// Like QWidget::setLayout: arrange all current children in the content
+/// area below the title bar. Call after adding widgets.
+pub fn Window.set_layout(mut win: Window, layout: BoxLayout) {
+    layout.arrange(0, TITLE_BAR_H, win.width.to_i64(),
+                   win.height.to_i64() - TITLE_BAR_H, mut win.widgets)
+}
+
+/// Render title bar + all widgets into a fresh framebuffer.
+pub fn Window.render(win: Window) -> Framebuffer {
+    let f = Framebuffer.new(win.width, win.height, Color.window_bg())
+    f.fill_rect(0, 0, win.width.to_i64(), TITLE_BAR_H, Color.title_bar())
+    f.draw_text(10, 7, win.title, Color.white(), 2)
+    // close-box decoration (not a real button)
+    let bx = win.width.to_i64() - 24
+    f.stroke_rect(bx, 6, 16, 16, Color.white())
+    f.draw_text(bx + 3, 8, "X", Color.white(), 2)
+    let i: u64 = 0
+    while i < win.widgets.len() {
+        win.widgets[i].paint(mut f)
+        i += 1
+    }
+    f
+}
+
+priv fn Window.top_button_at(win: Window, px: i64, py: i64) -> i64 {
+    let i = win.widgets.len()
+    while i > 0 {
+        i -= 1
+        if win.widgets[i].is_button() && win.widgets[i].hit_test(px, py) {
+            return i.to_i64()
+        }
+    }
+    -1
+}
+
+/// Feed a mouse press. Queues Pressed when it lands on a button and
+/// marks that button pressed (its face changes colour on next render).
+pub fn Window.mouse_down(mut win: Window, px: i64, py: i64) {
+    let idx = win.top_button_at(px, py)
+    if idx < 0 { return }
+    let i = idx.to_u64()
+    win.widgets[i].pressed = true
+    win.pressed_id = win.widgets[i].id.to_i64()
+    win.events.push(UiEvent { kind: .Pressed, widget_id: win.widgets[i].id })
+}
+
+/// Feed a mouse release. Queues Released, plus Clicked when the release
+/// lands on the same button that was pressed (Qt clicked() semantics).
+pub fn Window.mouse_up(mut win: Window, px: i64, py: i64) {
+    if win.pressed_id < 0 { return }
+    let id = win.pressed_id.to_u64()
+    win.pressed_id = -1
+    let i: u64 = 0
+    while i < win.widgets.len() {
+        if win.widgets[i].id == id {
+            win.widgets[i].pressed = false
+            win.events.push(UiEvent { kind: .Released, widget_id: id })
+            if win.widgets[i].hit_test(px, py) {
+                win.events.push(UiEvent { kind: .Clicked, widget_id: id })
+            }
+            return
+        }
+        i += 1
+    }
+}
+
+/// Take the next queued event, or None when the queue is drained.
+/// This polling loop is where an application dispatches its "slots".
+pub fn Window.poll_event(mut win: Window) -> Option<UiEvent> {
+    if win.next_event >= win.events.len() { return .None }
+    let ev = win.events[win.next_event]
+    win.next_event += 1
+    .Some(ev)
+}
+
+/// Convenience: render and write a PPM in one call.
+pub fn Window.save_ppm(win: Window, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    win.render().save_ppm(path)?
+}
+
+// ------------------------------------------------------------------- tests
+
+test "vbox layout" {
+    let widgets: Vec<Widget> = []
+    widgets.push(Widget.label(1, "A"))
+    widgets.push(Widget.button(2, "OK"))
+    widgets.push(Widget.button(3, "CANCEL"))
+    BoxLayout.vbox(10, 20).arrange(0, 0, 200, 220, mut widgets)
+    // inner height 180, gaps 20, each (180-20)/3 = 53, last gets 54
+    assert widgets[0].x == 20 && widgets[0].y == 20
+    assert widgets[0].w == 160 && widgets[0].h == 53
+    assert widgets[1].y == 83 && widgets[1].h == 53
+    assert widgets[2].y == 146 && widgets[2].h == 54
+}
+
+test "hbox layout" {
+    let widgets: Vec<Widget> = []
+    widgets.push(Widget.button(1, "YES"))
+    widgets.push(Widget.button(2, "NO"))
+    BoxLayout.hbox(8, 0).arrange(10, 50, 208, 40, mut widgets)
+    assert widgets[0].x == 10 && widgets[0].y == 50
+    assert widgets[0].w == 100 && widgets[0].h == 40
+    assert widgets[1].x == 118 && widgets[1].w == 100
+}
+
+test "button hit test" {
+    let b = Widget.button(7, "OK")
+    b.set_geometry(10, 20, 80, 30)
+    assert b.hit_test(10, 20)
+    assert b.hit_test(89, 49)
+    assert !b.hit_test(90, 20)
+    assert !b.hit_test(10, 50)
+    assert !b.hit_test(9, 20)
+}
+
+test "render pixels" {
+    let win = Window.new("HI", 120, 100)
+    let b = Widget.button(1, "OK")
+    b.set_geometry(10, 40, 80, 30)
+    win.add(move b)
+    let f = win.render()
+    assert f.width == 120 && f.height == 100
+    // title bar colour at top-left, window bg below it
+    assert f.get_pixel(2, 2).b == 228
+    assert f.get_pixel(2, 35).r == 240
+    // button face and border
+    assert f.get_pixel(12, 42).r == 225
+    assert f.get_pixel(10, 40).r == 120
+    // PPM size: header "P6\n120 100\n255\n" (15) + 120*100*3
+    assert f.to_ppm().len() == 15 + 36000
+}
+
+test "pressed colour and clicked event" {
+    let win = Window.new("T", 200, 120)
+    let b = Widget.button(42, "GO")
+    b.set_geometry(20, 50, 100, 36)
+    win.add(move b)
+    win.mouse_down(30, 60)
+    let f = win.render()
+    assert f.get_pixel(22, 52).b == 245
+    win.mouse_up(30, 60)
+    let e1 = win.poll_event()
+    assert e1 is .Some(ev) && ev.kind is .Pressed && ev.widget_id == 42
+    let e2 = win.poll_event()
+    assert e2 is .Some(ev) && ev.kind is .Released
+    let e3 = win.poll_event()
+    assert e3 is .Some(ev) && ev.kind is .Clicked && ev.widget_id == 42
+    assert win.poll_event() is .None
+    // press then release outside: no Clicked
+    win.mouse_down(30, 60)
+    win.mouse_up(190, 110)
+    assert win.poll_event() is .Some(ev) && ev.kind is .Pressed
+    assert win.poll_event() is .Some(ev) && ev.kind is .Released
+    assert win.poll_event() is .None
+}
+
+test "text metrics" {
+    assert text_width("", 2) == 0
+    assert text_width("OK", 2) == 22
+    assert text_width("HELLO", 1) == 29
+}
