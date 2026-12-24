@@ -1,5 +1,7 @@
 # blood-graphics
 
+English | [简体中文](README.zh-CN.md)
+
 Software graphics for Blood: framebuffer rendering, 3D modelling with OBJ export, and a Qt-style UI layer rendered to images — one package, exported by module.
 
 Headless-first: everything renders to memory/files, so agents can verify output in tests.
