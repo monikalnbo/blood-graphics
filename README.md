@@ -26,6 +26,17 @@ Pick the package build that matches your Blood toolchain:
 | 0.0.21 | [v0.1.0-blood0.0.21](https://github.com/monikalnbo/blood-graphics/releases/tag/v0.1.0-blood0.0.21) | ✅ tested ([CI](https://github.com/monikalnbo/blood-graphics/actions)) |
 | 0.0.22 | [v0.1.0-blood0.0.22](https://github.com/monikalnbo/blood-graphics/releases/tag/v0.1.0-blood0.0.22) | ✅ tested ([CI](https://github.com/monikalnbo/blood-graphics/actions)) |
 
+## Quick verification & boundary contract
+
+| Item | Value |
+|---|---|
+| **Entry point** | [`render.blood`](https://github.com/monikalnbo/blood-graphics/blob/main/render.blood) (plus [`model.blood`](https://github.com/monikalnbo/blood-graphics/blob/main/model.blood), [`ui.blood`](https://github.com/monikalnbo/blood-graphics/blob/main/ui.blood)) |
+| **Verified compiler** | Blood `0.0.21`, `0.0.22` (`0.0.23` + `latest` canary configured in CI) |
+| **One-command check** | `blood check && blood test` |
+| **Negative fixtures** | Out-of-bounds pixel clipping (`set_pixel` / `get_pixel`) and degenerate rect guards (`stroke_rect`) verified in inline tests |
+
+**Blood vs. Host boundary:** Blood owns software rasterization, geometry, and widget layout into an in-memory RGB framebuffer (`to_ppm` / OBJ). The host must provide OS windowing, native event loop, filesystem persistence (`std.sys.Fs`), and real Unicode font shaping (built-in font is a 5×7 ASCII bitmap placeholder).
+
 
 ## Install
 

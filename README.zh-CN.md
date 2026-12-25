@@ -20,6 +20,17 @@ Blood 是一门 AI agent 写代码用的语言，绝大部分 Blood 代码由 AI
 | 0.0.21 | [v0.1.0-blood0.0.21](https://github.com/monikalnbo/blood-graphics/releases/tag/v0.1.0-blood0.0.21) | ✅ 已实测（[CI](https://github.com/monikalnbo/blood-graphics/actions)） |
 | 0.0.22 | [v0.1.0-blood0.0.22](https://github.com/monikalnbo/blood-graphics/releases/tag/v0.1.0-blood0.0.22) | ✅ 已实测（[CI](https://github.com/monikalnbo/blood-graphics/actions)） |
 
+## 快速验证与宿主边界
+
+| 项目 | 说明 |
+|---|---|
+| **核心入口（Entry point）** | [`render.blood`](https://github.com/monikalnbo/blood-graphics/blob/main/render.blood)（其余模块：[`model.blood`](https://github.com/monikalnbo/blood-graphics/blob/main/model.blood)、[`ui.blood`](https://github.com/monikalnbo/blood-graphics/blob/main/ui.blood)） |
+| **已测编译器版本** | Blood `0.0.21`、`0.0.22`（CI 已接入 `0.0.23` 与每日 `latest` canary） |
+| **一条命令验证** | `blood check && blood test` |
+| **负例测试（Negative fixtures）** | 越界像素裁剪（`set_pixel` / `get_pixel`）与退化矩形拦截（`stroke_rect`） |
+
+**Blood 与宿主边界：** Blood 侧负责纯内存 RGB 帧缓冲光栅化、几何建模与控件布局（导出 PPM / OBJ）；宿主侧必须自行提供操作系统窗口、事件循环、文件持久化（`std.sys.Fs`）与真正的 Unicode 字体排版（内置字体仅为 5×7 ASCII 点阵占位）。
+
 
 ## 安装
 
