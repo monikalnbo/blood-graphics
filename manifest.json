@@ -2,7 +2,10 @@
   "name": "blood_graphics",
   "version": "0.1.0",
   "license": "APACHENC-1.0",
-  "blood_version_tested": "0.0.21, 0.0.22",
+  "blood_version_tested": [
+    "0.0.21",
+    "0.0.22"
+  ],
   "modules": {
     "render": {
       "namespace": "blood_graphics.render",
@@ -127,5 +130,6 @@
         "pub fn Window.save_ppm(win: Window, path: str) needs { std.sys.Fs } fails { std.sys.IoError }"
       ]
     }
-  }
+  },
+  "blood_version_min": "0.0.21"
 }
